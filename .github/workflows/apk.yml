@@ -38,7 +38,7 @@ jobs:
         run: |
           set -Eeuo pipefail
           mkdir -p entrada jogo
-          TAG="${{ github.event.release.tag_name || 'v4' }}"
+          TAG="${{ github.event.release.tag_name || 'V4' }}"
           echo "Usando ZIP da Release: $TAG"
           gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p '*.zip' -D entrada
           mapfile -t zips < <(find entrada -maxdepth 1 -type f -name '*.zip')
