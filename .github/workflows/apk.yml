@@ -25,6 +25,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+          cache: gradle
 
       - name: Baixar e localizar o projeto
         shell: bash
@@ -97,10 +98,14 @@ jobs:
 
       - name: Gerar APK de teste sem exigir secret
         shell: bash
+        env:
+          GRADLE_OPTS: "-Dorg.gradle.daemon=false -Dorg.gradle.parallel=true -Dorg.gradle.caching=true"
         run: |
           set -Eeuo pipefail
-          ./godot --headless --path "$PROJ" --install-android-build-template
-          ./godot --headless --path "$PROJ" --export-debug Android "$PWD/VAYRON-teste.apk"
+          echo "Iniciando instalação do modelo Gradle Android..."
+          timeout 20m ./godot --headless --verbose --path "$PROJ" --install-android-build-template 2>&1 | tee gradle-template.log
+          echo "Modelo Gradle instalado. Iniciando exportação do APK..."
+          timeout 30m ./godot --headless --verbose --path "$PROJ" --export-debug Android "$PWD/VAYRON-teste.apk" 2>&1 | tee apk-export.log
           test -s VAYRON-teste.apk
           tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n1)"
           unzip -Z1 VAYRON-teste.apk > apk-files.txt
@@ -143,5 +148,7 @@ jobs:
           path: |
             check_scripts.log
             apk-info.txt
+            gradle-template.log
+            apk-export.log
             VAYRON-teste.apk
           if-no-files-found: ignore
