@@ -13,7 +13,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: apk-vayron
+  group: apk-vayron-v2
   cancel-in-progress: true
 
 env:
