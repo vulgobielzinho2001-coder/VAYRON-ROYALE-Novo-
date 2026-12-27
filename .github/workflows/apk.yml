@@ -109,9 +109,9 @@ jobs:
         run: |
           set -Eeuo pipefail
           echo "Iniciando instalação do modelo Gradle Android..."
-          timeout 10m ./godot --headless --verbose --path "$PROJ" --install-android-build-template 2>&1 | tee gradle-template.log
+          timeout 30m ./godot --headless --verbose --path "$PROJ" --install-android-build-template 2>&1 | tee gradle-template.log
           echo "Modelo Gradle instalado. Iniciando exportação do APK..."
-          timeout 35m ./godot --headless --verbose --path "$PROJ" --export-debug Android "$PWD/VAYRON-teste.apk" 2>&1 | tee apk-export.log
+          timeout 45m ./godot --headless --verbose --path "$PROJ" --export-debug Android "$PWD/VAYRON-teste.apk" 2>&1 | tee apk-export.log
           test -s VAYRON-teste.apk
           tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n1)"
           unzip -Z1 VAYRON-teste.apk > apk-files.txt
