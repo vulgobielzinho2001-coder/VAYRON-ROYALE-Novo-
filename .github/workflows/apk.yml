@@ -1,0 +1,147 @@
+name: APK VAYRON
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: apk-vayron
+  cancel-in-progress: false
+
+env:
+  GODOT_VERSION: "4.7.2"
+
+jobs:
+  apk:
+    if: github.event.release.tag_name != 'assinatura'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Preparar Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Baixar e localizar o projeto
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          mkdir -p entrada jogo
+          gh release download "${GITHUB_REF_NAME}" -R "$GITHUB_REPOSITORY" -p '*.zip' -D entrada
+          mapfile -t zips < <(find entrada -maxdepth 1 -type f -name '*.zip')
+          [[ "${#zips[@]}" -eq 1 ]] || { echo "ERRO: anexe exatamente um ZIP do projeto à Release."; exit 1; }
+          unzip -q "${zips[0]}" -d jogo
+          mapfile -t projects < <(find "$PWD/jogo" -name project.godot -not -path '*/__MACOSX/*')
+          [[ "${#projects[@]}" -eq 1 ]] || { echo "ERRO: esperado exatamente um project.godot no ZIP."; exit 1; }
+          PROJ="$(dirname "${projects[0]}")"
+          echo "PROJ=$PROJ" >> "$GITHUB_ENV"
+          test -f "$PROJ/export_presets.cfg"
+          test -f "$PROJ/addons/vayron_google/plugin.cfg"
+          grep -q 'res://addons/vayron_google/plugin.cfg' "$PROJ/project.godot" || {
+            echo "ERRO: plugin Google não está habilitado no project.godot."; exit 1;
+          }
+          for required in \
+            'name="Android"' \
+            'platform="Android"' \
+            'gradle_build/use_gradle_build=true' \
+            'gradle_build/min_sdk="24"' \
+            'architectures/armeabi-v7a=true' \
+            'architectures/arm64-v8a=true'; do
+            grep -qxF "$required" "$PROJ/export_presets.cfg" || {
+              echo "ERRO: configuração Android ausente: $required"; exit 1;
+            }
+          done
+
+      - name: Instalar Godot e templates Android
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          base="https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable"
+          curl -fL --retry 3 -o godot.zip "$base/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
+          curl -fL --retry 3 -o templates.tpz "$base/Godot_v${GODOT_VERSION}-stable_export_templates.tpz"
+          unzip -q godot.zip
+          mv "Godot_v${GODOT_VERSION}-stable_linux.x86_64" godot
+          template_dir="$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable"
+          mkdir -p "$template_dir"
+          unzip -q templates.tpz
+          cp -a templates/. "$template_dir/"
+
+      - name: Configurar Android SDK no Godot
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          mkdir -p "$HOME/.config/godot"
+          cat > "$HOME/.config/godot/editor_settings-4.7.tres" <<CFG
+          [gd_resource type="EditorSettings" format=3]
+
+          [resource]
+          export/android/android_sdk_path = "$ANDROID_HOME"
+          export/android/java_sdk_path = "$JAVA_HOME"
+          CFG
+
+      - name: Importar recursos e verificar scripts
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          ./godot --headless --path "$PROJ" --editor --import
+          timeout 300 ./godot --headless --path "$PROJ" res://tools/check_scripts.tscn 2>&1 | tee check_scripts.log
+          grep -q '^SCRIPT_CHECK OK' check_scripts.log || {
+            echo "ERRO: a verificação não terminou com SCRIPT_CHECK OK."; exit 1;
+          }
+
+      - name: Gerar APK de teste sem exigir secret
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          ./godot --headless --path "$PROJ" --install-android-build-template
+          ./godot --headless --path "$PROJ" --export-debug Android "$PWD/VAYRON-teste.apk"
+          test -s VAYRON-teste.apk
+          tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n1)"
+          unzip -Z1 VAYRON-teste.apk > apk-files.txt
+          for abi in armeabi-v7a arm64-v8a; do
+            grep -qx "lib/$abi/libgodot_android.so" apk-files.txt || {
+              echo "ERRO: APK sem suporte $abi."; exit 1;
+            }
+          done
+          "$tools/aapt" dump badging VAYRON-teste.apk > apk-info.txt
+          grep -q "^sdkVersion:'24'" apk-info.txt || {
+            echo "ERRO: versão mínima diferente de Android 7.0 (API 24)."; exit 1;
+          }
+          "$tools/apksigner" verify VAYRON-teste.apk
+          "$tools/zipalign" -c -P 16 4 VAYRON-teste.apk || \
+            echo "AVISO: alinhamento de 16 KB não confirmado por esta versão do zipalign."
+          cat apk-info.txt
+
+      - name: Publicar APK e logs na Release
+        if: always()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +e
+          if [[ -s VAYRON-teste.apk ]]; then
+            gh release upload "$GITHUB_REF_NAME" VAYRON-teste.apk -R "$GITHUB_REPOSITORY" --clobber
+          fi
+          for f in check_scripts.log apk-info.txt; do
+            if [[ -s "$f" ]]; then
+              gh release upload "$GITHUB_REF_NAME" "$f" -R "$GITHUB_REPOSITORY" --clobber
+            fi
+          done
+          exit 0
+
+      - name: Guardar logs como artefato
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vayron-apk-logs
+          path: |
+            check_scripts.log
+            apk-info.txt
+            VAYRON-teste.apk
+          if-no-files-found: ignore
