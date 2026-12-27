@@ -3,20 +3,25 @@ name: APK VAYRON
 on:
   release:
     types: [published]
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/apk.yml'
 
 permissions:
   contents: write
 
 concurrency:
   group: apk-vayron
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 env:
   GODOT_VERSION: "4.7.2"
 
 jobs:
   apk:
-    if: github.event.release.tag_name != 'assinatura'
+    if: github.event_name != 'release' || github.event.release.tag_name != 'assinatura'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -34,7 +39,9 @@ jobs:
         run: |
           set -Eeuo pipefail
           mkdir -p entrada jogo
-          gh release download "${GITHUB_REF_NAME}" -R "$GITHUB_REPOSITORY" -p '*.zip' -D entrada
+          TAG="${{ github.event.release.tag_name || 'v4' }}"
+          echo "Usando ZIP da Release: $TAG"
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p '*.zip' -D entrada
           mapfile -t zips < <(find entrada -maxdepth 1 -type f -name '*.zip')
           [[ "${#zips[@]}" -eq 1 ]] || { echo "ERRO: anexe exatamente um ZIP do projeto à Release."; exit 1; }
           unzip -q "${zips[0]}" -d jogo
@@ -103,9 +110,9 @@ jobs:
         run: |
           set -Eeuo pipefail
           echo "Iniciando instalação do modelo Gradle Android..."
-          timeout 20m ./godot --headless --verbose --path "$PROJ" --install-android-build-template 2>&1 | tee gradle-template.log
+          timeout 10m ./godot --headless --verbose --path "$PROJ" --install-android-build-template 2>&1 | tee gradle-template.log
           echo "Modelo Gradle instalado. Iniciando exportação do APK..."
-          timeout 30m ./godot --headless --verbose --path "$PROJ" --export-debug Android "$PWD/VAYRON-teste.apk" 2>&1 | tee apk-export.log
+          timeout 35m ./godot --headless --verbose --path "$PROJ" --export-debug Android "$PWD/VAYRON-teste.apk" 2>&1 | tee apk-export.log
           test -s VAYRON-teste.apk
           tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n1)"
           unzip -Z1 VAYRON-teste.apk > apk-files.txt
@@ -133,7 +140,7 @@ jobs:
           if [[ -s VAYRON-teste.apk ]]; then
             gh release upload "$GITHUB_REF_NAME" VAYRON-teste.apk -R "$GITHUB_REPOSITORY" --clobber
           fi
-          for f in check_scripts.log apk-info.txt; do
+          for f in check_scripts.log apk-info.txt gradle-template.log apk-export.log; do
             if [[ -s "$f" ]]; then
               gh release upload "$GITHUB_REF_NAME" "$f" -R "$GITHUB_REPOSITORY" --clobber
             fi
