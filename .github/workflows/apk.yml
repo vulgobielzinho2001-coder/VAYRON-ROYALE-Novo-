@@ -114,7 +114,10 @@ jobs:
           mkdir -p "$PROJ/android/build"
           unzip -q "$template_dir/android_source.zip" -d "$PROJ/android/build"
           test -f "$PROJ/android/build/build.gradle"
-          echo "Modelo Gradle instalado manualmente. Iniciando exportação do APK..."
+          # Godot exige o identificador do template em android/.build_version.
+          printf "%s\n" "${GODOT_VERSION}.stable" > "$PROJ/android/.build_version"
+          test "$(cat "$PROJ/android/.build_version")" = "${GODOT_VERSION}.stable"
+          echo "Modelo Gradle instalado e versão registrada. Iniciando exportação do APK..."
           timeout 45m ./godot --headless --verbose --path "$PROJ" --export-debug Android "$PWD/VAYRON-teste.apk" 2>&1 | tee apk-export.log
           test -s VAYRON-teste.apk
           tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n1)"
@@ -141,11 +144,11 @@ jobs:
         run: |
           set +e
           if [[ -s VAYRON-teste.apk ]]; then
-            gh release upload "$GITHUB_REF_NAME" VAYRON-teste.apk -R "$GITHUB_REPOSITORY" --clobber
+            gh release upload "V4" VAYRON-teste.apk -R "$GITHUB_REPOSITORY" --clobber
           fi
           for f in check_scripts.log apk-info.txt gradle-template.log apk-export.log; do
             if [[ -s "$f" ]]; then
-              gh release upload "$GITHUB_REF_NAME" "$f" -R "$GITHUB_REPOSITORY" --clobber
+              gh release upload "V4" "$f" -R "$GITHUB_REPOSITORY" --clobber
             fi
           done
           exit 0
